@@ -1,0 +1,70 @@
+apply plugin: 'com.android.application'
+
+android {
+    compileSdkVersion 29
+    buildToolsVersion "28.0.3"
+    ndkVersion "21.4.7075529"
+
+    defaultConfig {
+        applicationId "in.celest.xash3d.cs16"
+        minSdkVersion 24
+        targetSdkVersion 29
+        versionCode 16
+        versionName "Fresh 1.6"
+
+        externalNativeBuild {
+            cmake {
+                arguments "-DXASH_SDL=0",
+                        "-DXASH_NANOGL=1",
+                        "-DXASH_NANOGL_SRC=" + file('../../nanogl/'),
+                        "-DXASH_STATIC_GAMELIB=0",
+                        "-DXASH_DEDICATED=0",
+                        "-DXASH_IMGUI=0",
+                        "-DXASH_VECTORIZE_SINCOS=OFF",
+                        "-DMAINUI_USE_CUSTOM_FONT_RENDER=1",
+                        "-DMAINUI_USE_STB=1",
+                        "-DXASH_PCH=0",
+                        "-DANDROID_STL=c++_static"
+            }
+        }
+        ndk {
+            // Native libs are built for every ABI Android supports today:
+            //   armeabi-v7a (32-bit ARM), arm64-v8a (64-bit ARM), x86, x86_64
+            // Each ABI gets libxash.so, libmenu.so, libclient.so, libserver.so and libyapb.so
+            abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    lintOptions {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('../../CMakeLists.txt')
+            version "3.10.2"
+        }
+    }
+
+    sourceSets {
+        main {
+            assets.srcDirs = ['src/main/assets']
+        }
+    }
+}

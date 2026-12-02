@@ -1,0 +1,240 @@
+name: Build CS 1.6 (Android, Ubuntu Dedicated, Windows)
+
+on:
+  push:
+    branches: [ '**' ]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Android APK + native libs (armeabi-v7a, arm64-v8a, x86, x86_64)
+  #   libxash.so  libmenu.so  libclient.so  libserver.so  libyapb.so
+  # ---------------------------------------------------------------------------
+  build-android:
+    name: Android ${{ matrix.type }} (APK + native libs)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        type: [ Release, Debug ]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Android SDK manager)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK / NDK / CMake
+        run: |
+          set -e
+          SDKM="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          for attempt in 1 2 3; do
+            "$SDKM" --install \
+              "platform-tools" \
+              "platforms;android-29" \
+              "build-tools;28.0.3" \
+              "cmake;3.10.2.4988404" \
+              "ndk;21.4.7075529" && break
+            [ "$attempt" = 3 ] && exit 1
+            echo "sdkmanager failed, retrying..."; sleep 5
+          done
+          cat > Android/local.properties <<EOF
+          sdk.dir=${ANDROID_HOME}
+          ndk.dir=${ANDROID_HOME}/ndk/21.4.7075529
+          EOF
+          sed -i 's/^ *//' Android/local.properties
+
+      - name: Set up JDK 8 (Gradle 5.4.1 / AGP 3.5.0)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('Android/**/*.gradle', 'Android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Build APK
+        working-directory: Android
+        run: |
+          chmod +x gradlew
+          ./gradlew assemble${{ matrix.type }} --stacktrace --no-daemon
+
+      - name: Verify & collect APK and native libraries
+        run: |
+          set -e
+          mkdir -p out/native
+          cp Android/app/build/outputs/apk/*/*.apk out/
+          for apk in out/*.apk; do
+            unzip -o -q "$apk" 'lib/*' -d out/native
+          done
+          for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+            for lib in libxash.so libmenu.so libclient.so libserver.so libyapb.so; do
+              if [ ! -f "out/native/lib/$abi/$lib" ]; then
+                echo "ERROR: Missing native library: lib/$abi/$lib"
+                exit 1
+              fi
+            done
+          done
+          ls -lh out/*.apk
+          find out/native -name '*.so' | sort
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CS16-Android-${{ matrix.type }}-APK
+          path: out/*.apk
+          if-no-files-found: error
+
+      - name: Upload native libraries (all ABIs)
+        uses: actions/upload-artifact@v4
+        with:
+          name: CS16-Android-${{ matrix.type }}-native-libs
+          path: out/native/lib
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Ubuntu dedicated server: xash3d + cstrike/dlls/cs.so + addons/yapb/dlls/yapb.so
+  # Builds both x86_64 (native 64-bit Ubuntu) and x86 (32-bit compatibility).
+  # ---------------------------------------------------------------------------
+  build-ubuntu-dedicated:
+    name: Ubuntu Dedicated Server (${{ matrix.arch }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            flags: ""
+            multilib: false
+          - arch: x86
+            flags: "-m32"
+            multilib: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          set -e
+          if [ "${{ matrix.multilib }}" = "true" ]; then
+            sudo dpkg --add-architecture i386
+          fi
+          sudo apt-get update
+          PKGS="build-essential cmake ninja-build git"
+          if [ "${{ matrix.multilib }}" = "true" ]; then
+            PKGS="$PKGS gcc-multilib g++-multilib"
+          fi
+          sudo apt-get install -y --no-install-recommends $PKGS
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS="${{ matrix.flags }}" \
+            -DCMAKE_CXX_FLAGS="${{ matrix.flags }}" \
+            -DCMAKE_INSTALL_PREFIX="$PWD/dist" \
+            -DXASH_DEDICATED=ON \
+            -DXASH_SDL=OFF \
+            -DXASH_STATIC_GAMELIB=OFF \
+            -DXASH_IMGUI=OFF \
+            -DXASH_PCH=OFF \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Install & package
+        run: |
+          set -e
+          cmake --install build
+          cat > dist/start_server.sh <<'EOF'
+          #!/bin/sh
+          # Plain CS 1.6 server:   ./start_server.sh +map de_dust2 +maxplayers 24
+          # With YaPB bots:        ./start_server.sh -yapb +map de_dust2 +maxplayers 24
+          cd "$(dirname "$0")"
+          exec ./xash3d -game cstrike "$@"
+          EOF
+          sed -i 's/^          //' dist/start_server.sh
+          chmod +x dist/start_server.sh dist/xash3d
+          find dist -type f | sort
+          file dist/xash3d dist/cstrike/dlls/cs.so dist/cstrike/addons/yapb/dlls/yapb.so
+          tar -C dist -czf "cs16-dedicated-ubuntu-${{ matrix.arch }}.tar.gz" .
+
+      - name: Upload server
+        uses: actions/upload-artifact@v4
+        with:
+          name: CS16-Ubuntu-Dedicated-${{ matrix.arch }}
+          path: cs16-dedicated-ubuntu-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Windows PC client (x86): cstrike.exe, xash_sdl.dll, menu.dll, client.dll, mp.dll, yapb.dll
+  # ---------------------------------------------------------------------------
+  build-windows:
+    name: Windows PC ${{ matrix.type }} (x86)
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        type: [ Release ]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download SDL2 (VC development package)
+        shell: pwsh
+        run: |
+          $ver = "2.28.5"
+          Invoke-WebRequest "https://github.com/libsdl-org/SDL/releases/download/release-$ver/SDL2-devel-$ver-VC.zip" -OutFile sdl2.zip
+          Expand-Archive sdl2.zip -DestinationPath sdl2-tmp
+          Move-Item "sdl2-tmp/SDL2-$ver" SDL2
+          Get-ChildItem SDL2/lib/x86
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -A Win32
+          -DXASH_DEDICATED=OFF
+          -DXASH_SDL=ON
+          -DXASH_STATIC_GAMELIB=OFF
+          -DXASH_IMGUI=OFF
+          -DSDL2_PATH="${{ github.workspace }}/SDL2"
+          "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+
+      - name: Build
+        run: cmake --build build --config ${{ matrix.type }} --parallel
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $dist = "dist-windows"
+          New-Item -ItemType Directory "$dist/cstrike/cl_dlls","$dist/cstrike/dlls","$dist/cstrike/addons/yapb/dlls" -Force | Out-Null
+          function Pick($name) { (Get-ChildItem build -Recurse -Filter $name | Where-Object { $_.FullName -notmatch 'CMakeFiles' } | Select-Object -First 1).FullName }
+          Copy-Item (Pick "cstrike.exe")    "$dist/"
+          Copy-Item (Pick "xash_sdl.dll")   "$dist/"
+          Copy-Item (Pick "menu.dll")       "$dist/"
+          Copy-Item "SDL2/lib/x86/SDL2.dll" "$dist/"
+          Copy-Item (Pick "client.dll")     "$dist/cstrike/cl_dlls/"
+          Copy-Item (Pick "mp.dll")         "$dist/cstrike/dlls/"
+          Copy-Item (Pick "yapb.dll")       "$dist/cstrike/addons/yapb/dlls/"
+          Get-ChildItem $dist -Recurse -File | Select-Object FullName, Length
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: CS16-Windows-${{ matrix.type }}-x86
+          path: dist-windows/
+          if-no-files-found: error
