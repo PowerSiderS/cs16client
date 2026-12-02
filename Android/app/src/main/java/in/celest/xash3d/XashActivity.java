@@ -71,6 +71,7 @@ public class XashActivity extends Activity {
 	public static int mForceHeight = 0, mForceWidth = 0;
 	public static int mMinHeight = 240, mMinWidth = 320; // hl1 support 320 width, but mods may not.
 	public static boolean bIsCstrike = false;
+	public static float mPreferredRefreshRate = 0.0f;
 
 	private static boolean mHasVibrator;
 	private int mReturingWithResultCode = 0;
@@ -126,6 +127,8 @@ public class XashActivity extends Activity {
 			WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
 		getWindow().setFlags( flags, flags );
 
+		requestHighRefreshRate();
+
 		// landscapeSensor is not supported until API9
 		if( sdk < 9 )
 			setRequestedOrientation( ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE );
@@ -156,12 +159,51 @@ public class XashActivity extends Activity {
 	protected void onResume() {
 		Log.v( TAG, "onResume()" );
 		
+		requestHighRefreshRate();
+
 		if( mEngineReady )
 			nativeOnResume();
 		
 		mEnginePaused = false;
 		
 		super.onResume();
+	}
+
+	private void requestHighRefreshRate()
+	{
+		if( Build.VERSION.SDK_INT < 23 )
+			return;
+		try
+		{
+			Display display = getWindowManager().getDefaultDisplay();
+			if( display == null )
+				return;
+			Display.Mode current = display.getMode();
+			Display.Mode[] modes = display.getSupportedModes();
+			if( current == null || modes == null )
+				return;
+			Display.Mode best = current;
+			for( Display.Mode mode : modes )
+			{
+				if( mode.getPhysicalWidth() == current.getPhysicalWidth()
+					&& mode.getPhysicalHeight() == current.getPhysicalHeight()
+					&& mode.getRefreshRate() > best.getRefreshRate() )
+				{
+					best = mode;
+				}
+			}
+			mPreferredRefreshRate = best.getRefreshRate();
+			WindowManager.LayoutParams lp = getWindow().getAttributes();
+			if( lp != null && lp.preferredDisplayModeId != best.getModeId() )
+			{
+				lp.preferredDisplayModeId = best.getModeId();
+				getWindow().setAttributes( lp );
+			}
+		}
+		catch( Throwable t )
+		{
+			Log.v( TAG, "requestHighRefreshRate failed: " + t );
+		}
 	}
 	
 	@Override
@@ -970,6 +1012,7 @@ class EngineSurface extends SurfaceView implements SurfaceHolder.Callback, View.
 		
 		XashActivity.nativeSetPause( 0 );
 		XashActivity.mEnginePaused = false;
+		applySurfaceFrameRate( holder );
 		//holder.setFixedSize(640,480);
 		//SurfaceHolder.setFixedSize(640,480);
 	}
@@ -1027,6 +1070,33 @@ class EngineSurface extends SurfaceView implements SurfaceHolder.Callback, View.
 			mEngThread.start();
 		}
 		resizing = false;
+		applySurfaceFrameRate( holder );
+	}
+
+	private void applySurfaceFrameRate( SurfaceHolder holder )
+	{
+		if( Build.VERSION.SDK_INT < 30 || XashActivity.mPreferredRefreshRate <= 0.0f || holder == null )
+			return;
+		try
+		{
+			Surface surface = holder.getSurface();
+			if( surface == null || !surface.isValid() )
+				return;
+			if( Build.VERSION.SDK_INT >= 31 )
+			{
+				Method m = Surface.class.getMethod( "setFrameRate", float.class, int.class, int.class );
+				m.invoke( surface, XashActivity.mPreferredRefreshRate, 0, 1 );
+			}
+			else
+			{
+				Method m = Surface.class.getMethod( "setFrameRate", float.class, int.class );
+				m.invoke( surface, XashActivity.mPreferredRefreshRate, 0 );
+			}
+		}
+		catch( Throwable t )
+		{
+			Log.v( TAG, "applySurfaceFrameRate failed: " + t );
+		}
 	}
 	
 	public void engineThreadJoin()

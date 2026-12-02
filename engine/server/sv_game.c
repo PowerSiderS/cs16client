@@ -3095,47 +3095,62 @@ void SV_AllocStringPool( void )
 	{
 		size_t pagesize = sysconf( _SC_PAGESIZE );
 		int arrlen = ( str64.maxstringarray * 2 ) & ~( pagesize - 1 );
-		void *base = svgame.dllFuncs.pfnGameInit;
-		void *start = svgame.hInstance - arrlen;
+		char *base = (char *)svgame.dllFuncs.pfnGameInit;
+		size_t step = (size_t)arrlen * 32; // probe cleanly within +-2GB without stalling in millions of syscalls
+		char *start = base - step;
+		int tries = 0;
 
-		while( start - base > INT_MIN )
-		{
-			void *mapptr = mmap((void*)((unsigned long)start & ~(pagesize - 1)), arrlen, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, 0, 0 );
-			if( mapptr && mapptr != (void*)-1 && mapptr - base > INT_MIN && mapptr - base < INT_MAX )
-			{
-				ptr = mapptr;
-				break;
-			}
-			if( mapptr ) munmap( mapptr, arrlen );
-			start -= arrlen;
-		}
+		if( step < pagesize )
+			step = pagesize;
 
-		if( !ptr )
+		while( tries < 64 && ( base - start ) < (ptrdiff_t)INT_MAX - arrlen )
 		{
-			start = base;
-			while( start - base < INT_MAX )
+			void *mapptr = mmap( (void *)((uintptr_t)start & ~(pagesize - 1)), arrlen, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0 );
+			if( mapptr != NULL && mapptr != MAP_FAILED )
 			{
-				void *mapptr = mmap((void*)((unsigned long)start & ~(pagesize - 1)), arrlen, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, 0, 0 );
-				if( mapptr && mapptr != (void*)-1  && mapptr - base > INT_MIN && mapptr - base < INT_MAX )
+				ptrdiff_t diff = (char *)mapptr - base;
+				if( diff > INT_MIN && diff < INT_MAX )
 				{
 					ptr = mapptr;
 					break;
 				}
-				if( mapptr ) munmap( mapptr, arrlen );
-				start += arrlen;
+				munmap( mapptr, arrlen );
 			}
+			start -= step;
+			tries++;
 		}
 
+		if( !ptr )
+		{
+			start = base + step;
+			tries = 0;
+			while( tries < 64 && ( start - base ) < (ptrdiff_t)INT_MAX - arrlen )
+			{
+				void *mapptr = mmap( (void *)((uintptr_t)start & ~(pagesize - 1)), arrlen, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0 );
+				if( mapptr != NULL && mapptr != MAP_FAILED )
+				{
+					ptrdiff_t diff = (char *)mapptr - base;
+					if( diff > INT_MIN && diff < INT_MAX )
+					{
+						ptr = mapptr;
+						break;
+					}
+					munmap( mapptr, arrlen );
+				}
+				start += step;
+				tries++;
+			}
+		}
 
 		if( ptr )
 		{
 			MsgDev( D_NOTE, "SV_AllocStringPool: Allocated string array near the server library: %p %p\n", base, ptr );
-
 		}
 		else
 		{
-			MsgDev( D_WARN, "SV_AllocStringPool: Failed to allocate string array near the server library!\n" );
-			ptr = str64.staticstringarray = Mem_Alloc(host.mempool, str64.maxstringarray * 2);
+			// qstring.h and SV_MakeString handle 64-bit pointer offsets safely via ALLOC_STRING
+			MsgDev( D_WARN, "SV_AllocStringPool: Using heap string pool (offset fallback active)\n" );
+			ptr = str64.staticstringarray = Mem_Alloc( host.mempool, str64.maxstringarray * 2 );
 		}
 	}
 #else
@@ -3159,11 +3174,12 @@ void SV_FreeStringPool( void )
 	MsgDev( D_NOTE, "SV_FreeStringPool()\n" );
 
 #ifdef USE_MMAP
-	if( str64.pstringarray != str64.staticstringarray )
+	if( str64.pstringarray && str64.pstringarray != str64.staticstringarray )
 		munmap( str64.pstringarray, (str64.maxstringarray * 2) & ~(sysconf( _SC_PAGESIZE ) - 1) );
-	else
+	else if( str64.staticstringarray )
 #endif // USE_MMAP
 		Mem_Free( str64.staticstringarray );
+	memset( &str64, 0, sizeof( str64 ) );
 #else
 	Mem_FreePool( &svgame.stringspool );
 #endif

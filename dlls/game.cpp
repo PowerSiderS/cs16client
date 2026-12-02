@@ -102,7 +102,8 @@ extern void Hostage_RegisterCVars();
 void EXT_FUNC GameDLLInit()
 {
 	g_bIsCzeroGame = UTIL_IsGame("czero");
-	g_bEnableCSBot = g_bIsCzeroGame || ENG_CHECK_PARM(const_cast<char *>("-bots"), nullptr) != 0;
+	// Enable CSBot (bot_add, bot_quota, etc.) by default unless explicitly disabled with -nobots
+	g_bEnableCSBot = !ENG_CHECK_PARM(const_cast<char *>("-nobots"), nullptr);
 
 	g_psv_gravity = CVAR_GET_POINTER("sv_gravity");
 	g_psv_aim = CVAR_GET_POINTER("sv_aim");

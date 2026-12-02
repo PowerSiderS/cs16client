@@ -48,6 +48,7 @@ public:
 private:
 	int m_iNumModes;
 	const char *m_szModes[64];
+	char m_szCurrentMode[64];
 };
 
 class CMenuVidModes : public CMenuFramework
@@ -84,6 +85,12 @@ UI_VidModes_GetModesList
 */
 void CMenuVidModesModel::Update( void )
 {
+#if defined(__ANDROID__) || TARGET_OS_IPHONE || defined(__SAILFISH__)
+	snprintf( m_szCurrentMode, sizeof( m_szCurrentMode ), "%i x %i (Default / Launcher)", gpGlobals->scrWidth, gpGlobals->scrHeight );
+	m_szModes[0] = m_szCurrentMode;
+	m_iNumModes = 1;
+	return;
+#endif
 	unsigned int i;
 
 	m_szModes[0] = "<Current window size>";
@@ -105,6 +112,11 @@ UI_VidModes_SetConfig
 */
 void CMenuVidModes::SetConfig( )
 {
+#if defined(__ANDROID__) || TARGET_OS_IPHONE || defined(__SAILFISH__)
+	vsync.WriteCvar();
+	Hide();
+	return;
+#endif
 	bool testMode = false;
 	if( prevMode != vidList.GetCurrentIndex() - VID_MODES_POS )
 	{
@@ -223,13 +235,20 @@ void CMenuVidModes::_Init( void )
 	AddItem( banner );
 	AddButton( "Apply", "Apply changes", PC_OK, VoidCb( &CMenuVidModes::SetConfig ) );
 	AddButton( "Cancel", "Return back to previous menu", PC_CANCEL, VoidCb( &CMenuVidModes::Hide ) );
+#if !defined(__ANDROID__) && !TARGET_OS_IPHONE && !defined(__SAILFISH__)
 	AddItem( windowed );
+#endif
 	AddItem( vsync );
 	AddItem( vidList );
 }
 
 void CMenuVidModes::_VidInit()
 {
+#if defined(__ANDROID__) || TARGET_OS_IPHONE || defined(__SAILFISH__)
+	vidListModel.Update();
+	vidList.SetCurrentIndex( 0 );
+	return;
+#endif
 	// don't overwrite prev values
 	if( !testModeMsgBox.IsVisible() )
 	{

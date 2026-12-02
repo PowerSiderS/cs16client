@@ -28,6 +28,7 @@ extern "C" {
 #include <vector>
 #include <string>
 #include <algorithm>
+#include <limits>
 
 #undef HSPRITE
 

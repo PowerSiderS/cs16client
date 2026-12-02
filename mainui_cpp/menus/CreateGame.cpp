@@ -158,8 +158,9 @@ void CMenuCreateGame::Begin( CMenuBaseItem *pSelf, void *pExtra )
 
 		// hack: wait three frames allowing server to completely shutdown, reapply maxplayers and start new map
 		const char *botBuf = menu->botNum.GetBuffer();
+		const char *botQuotaCvar = EngFuncs::GetCvarFloat( "yapb_enabled" ) ? "yb_quota" : "bot_quota";
 		if (botBuf && botBuf[0])
-			sprintf( cmd, "endgame;menu_connectionprogress localserver;wait;wait;wait;maxplayers %i;latch;map %s;wait;yb_quota %i\n", atoi( menu->maxClients.GetBuffer() ), cmd2, atoi( botBuf ) );
+			sprintf( cmd, "endgame;menu_connectionprogress localserver;wait;wait;wait;maxplayers %i;latch;map %s;wait;%s %i\n", atoi( menu->maxClients.GetBuffer() ), cmd2, botQuotaCvar, atoi( botBuf ) );
 		else
 			sprintf( cmd, "endgame;menu_connectionprogress localserver;wait;wait;wait;maxplayers %i;latch;map %s\n", atoi( menu->maxClients.GetBuffer() ), cmd2 );
 		EngFuncs::ClientCmd( FALSE, cmd );
@@ -276,7 +277,7 @@ void CMenuCreateGame::_Init( void )
 	botNum.iMaxLength = 3;
 	botNum.bNumbersOnly = true;
 	botNum.szName = "BOT Quota:";
-	botNum.LinkCvar("yb_quota");
+	botNum.LinkCvar( EngFuncs::GetCvarFloat( "yapb_enabled" ) ? "yb_quota" : "bot_quota" );
 	botNum.UpdateCvar();
 	botNum.onCvarGet = botNum.onChanged;
 	SET_EVENT_MULTI(botNum.onChanged,
